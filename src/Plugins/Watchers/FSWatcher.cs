@@ -5,7 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
-#if !NETSTANDARD
+#if NETFRAMEWORK
 using System.Security.Permissions;
 #endif
 using System.Text.RegularExpressions;
@@ -81,7 +81,7 @@ namespace Oxide.Core.Plugins.Watchers
         }
 
 
-#if !NETSTANDARD
+#if NETFRAMEWORK
         [PermissionSet(SecurityAction.Demand, Name = "FullTrust")]
 #endif
         private void LoadWatcherSymlink(string path)
@@ -134,7 +134,7 @@ namespace Oxide.Core.Plugins.Watchers
         /// </summary>
         /// <param name="directory"></param>
         /// <param name="filter"></param>
-#if !NETSTANDARD
+#if NETFRAMEWORK
         [PermissionSet(SecurityAction.Demand, Name = "FullTrust")]
 #endif
         private void LoadWatcher(string directory, string filter)

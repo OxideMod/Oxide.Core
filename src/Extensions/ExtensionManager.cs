@@ -146,7 +146,11 @@ namespace Oxide.Core.Extensions
                     byte[] data = File.ReadAllBytes(filename);
 
                     // Load the assembly
+#if NET
+                    assembly = System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromStream(new MemoryStream(data));
+#else
                     assembly = Assembly.Load(data);
+#endif
                 }
 
                 // Search for a type that derives Extension
