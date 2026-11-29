@@ -389,6 +389,7 @@ namespace Oxide.Core.Libraries
 
             // Start worker thread
             workerthread = new Thread(Worker);
+            workerthread.IsBackground = true;
             workerthread.Start();
         }
 
@@ -404,8 +405,7 @@ namespace Oxide.Core.Libraries
 
             shutdown = true;
             workevent.Set();
-            Thread.Sleep(250);
-            workerthread.Abort();
+            workerthread.Join(250);
         }
 
         /// <summary>
