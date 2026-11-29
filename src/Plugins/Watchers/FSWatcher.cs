@@ -86,47 +86,61 @@ namespace Oxide.Core.Plugins.Watchers
 #endif
         private void LoadWatcherSymlink(string path)
         {
+            string? realPath = ReadSymlinkTarget(path);
+            if (realPath == null)
+            {
+                return;
+            }
+
+            string realDirName = Path.GetDirectoryName(realPath);
+            string realFileName = Path.GetFileName(realPath);
+
+            FileSystemWatcher watcher = new FileSystemWatcher(realDirName, realFileName);
+            m_symlinkWatchers[path] = watcher;
+            watcher.Changed += watcher_Changed;
+            watcher.Created += watcher_Changed;
+            watcher.Deleted += watcher_Changed;
+            watcher.Error += watcher_Error;
+            watcher.NotifyFilter = NotifyFilters.LastWrite;
+            watcher.IncludeSubdirectories = false;
+            watcher.EnableRaisingEvents = true;
+        }
+
+        private string? ReadSymlinkTarget(string path)
+        {
+#if NET
+            FileSystemInfo target = new FileInfo(path).ResolveLinkTarget(true);
+            if (target == null)
+            {
+                return null;
+            }
+
+            return target.FullName;
+#else
             StringBuilder str = StringPool.Take();
             str.Capacity = 4096;
             try
             {
                 int count = Syscall.readlink(path, str);
-
-                if (count == -1)
+                if (count != -1)
                 {
-                    Errno err = Stdlib.GetLastError();
-
-                    switch (err)
-                    {
-                        case Errno.EINVAL:
-                            return;
-
-                        default:
-                            throw new IOException($"Unable to process symlink | {err}", (int)err);
-                    }
+                    return str.ToString(0, count);
                 }
 
-                string realPath = str.ToString(0, count);
-                string realDirName = Path.GetDirectoryName(realPath);
-                string realFileName = Path.GetFileName(realPath);
+                Errno err = Stdlib.GetLastError();
+                if (err == Errno.EINVAL)
+                {
+                    return null;
+                }
 
-                void symlinkTarget_Changed(object sender, FileSystemEventArgs e) => watcher_Changed(sender, e);
-
-                FileSystemWatcher watcher = new FileSystemWatcher(realDirName, realFileName);
-                m_symlinkWatchers[path] = watcher;
-                watcher.Changed += symlinkTarget_Changed;
-                watcher.Created += symlinkTarget_Changed;
-                watcher.Deleted += symlinkTarget_Changed;
-                watcher.Error += watcher_Error;
-                watcher.NotifyFilter = NotifyFilters.LastWrite;
-                watcher.IncludeSubdirectories = false;
-                watcher.EnableRaisingEvents = true;
+                throw new IOException($"Unable to process symlink | {err}", (int)err);
             }
             finally
             {
                 str.Length = 0;
                 StringPool.Return(str);
             }
+#endif
         }
 
         /// <summary>
@@ -144,6 +158,7 @@ namespace Oxide.Core.Plugins.Watchers
             watcher.Changed += watcher_Changed;
             watcher.Created += watcher_Changed;
             watcher.Deleted += watcher_Changed;
+            watcher.Renamed += watcher_Renamed;
             watcher.Error += watcher_Error;
             watcher.NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName;
             watcher.IncludeSubdirectories = true;
@@ -162,6 +177,26 @@ namespace Oxide.Core.Plugins.Watchers
         /// </summary>
         /// <param name="name"></param>
         public void RemoveMapping(string name) => watchedPlugins.Remove(name);
+
+        private void watcher_Renamed(object sender, RenamedEventArgs e)
+        {
+            FileSystemWatcher watcher = (FileSystemWatcher)sender;
+            string extension = Path.GetExtension(watcher.Filter);
+
+            if (e.OldFullPath.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+            {
+                string oldDirectory = Path.GetDirectoryName(e.OldFullPath);
+                string oldName = Path.GetFileName(e.OldFullPath);
+                watcher_Changed(sender, new FileSystemEventArgs(WatcherChangeTypes.Deleted, oldDirectory, oldName));
+            }
+
+            if (e.FullPath.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+            {
+                string directory = Path.GetDirectoryName(e.FullPath);
+                string name = Path.GetFileName(e.FullPath);
+                watcher_Changed(sender, new FileSystemEventArgs(WatcherChangeTypes.Changed, directory, name));
+            }
+        }
 
         /// <summary>
         /// Called when the watcher has registered a filesystem change
