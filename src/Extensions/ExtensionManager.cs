@@ -301,7 +301,7 @@ namespace Oxide.Core.Extensions
             List<string> foundCore = new List<string>();
             List<string> foundGame = new List<string>();
             List<string> foundOther = new List<string>();
-            string[] ignoredExtensions = { "Oxide.Core.dll", "Oxide.References.dll", "Oxide.Common.dll" };
+            string[] ignoredExtensions = { "Oxide.Core.dll", "Oxide.References.dll", "Oxide.Common.dll", "Oxide.Publicize.dll" };
             string[] coreExtensions = {
                 "Oxide.CSharp", "Oxide.JavaScript", "Oxide.Lua", "Oxide.MySql", "Oxide.Python", "Oxide.SQLite", "Oxide.Unity"
             };
