@@ -946,15 +946,12 @@ namespace Oxide.Core
         {
             bool isNested = false;
             string directory = PluginDirectory;
-            if (name.Contains("\\"))
+            string subPath = Path.GetDirectoryName(name);
+            if (!string.IsNullOrEmpty(subPath))
             {
                 isNested = true;
-                string subPath = Path.GetDirectoryName(name);
-                if (subPath != null)
-                {
-                    directory = Path.Combine(directory, subPath);
-                    name = name.Substring(subPath.Length + 1);
-                }
+                directory = Path.Combine(directory, subPath);
+                name = name.Substring(subPath.Length + 1);
             }
             PluginLoader loader = extensionManager.GetPluginLoaders().FirstOrDefault(l => l.ScanDirectory(directory).Contains(name));
             if (loader != null)

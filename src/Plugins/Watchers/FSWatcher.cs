@@ -285,7 +285,7 @@ namespace Oxide.Core.Plugins.Watchers
                         changeQueue.Remove(subPath);
                     }
 
-                    if (Regex.Match(subPath, @"include\\", RegexOptions.IgnoreCase).Success)
+                    if (Regex.Match(subPath, @"include[\\/]", RegexOptions.IgnoreCase).Success)
                     {
                         if (change.type == WatcherChangeTypes.Created || change.type == WatcherChangeTypes.Changed)
                         {
