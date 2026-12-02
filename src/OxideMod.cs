@@ -18,6 +18,7 @@ using Oxide.Core.Plugins.Watchers;
 using Oxide.Core.ServerConsole;
 using References::Cysharp.Text;
 using References::Newtonsoft.Json;
+using References::Newtonsoft.Json.Serialization;
 using Timer = Oxide.Core.Libraries.Timer;
 
 namespace Oxide.Core
@@ -1175,6 +1176,27 @@ namespace Oxide.Core
         /// </summary>
         /// <param name="method"></param>
         public void RegisterEngineClock(Func<float> method) => getTimeSinceStartup = method;
+
+        /// <summary>
+        /// Makes a converter the default for the given types, a converter supplied by the caller still takes priority
+        /// </summary>
+        /// <param name="converter"></param>
+        /// <param name="types"></param>
+        public void RegisterJsonConverter(JsonConverter converter, params Type[] types)
+        {
+            // Every serializer without its own resolver shares these contracts, whatever settings it was created with
+            IContractResolver resolver = new JsonSerializer().ContractResolver;
+            FallbackJsonConverter fallback = new FallbackJsonConverter(converter);
+
+            foreach (Type type in types)
+            {
+                resolver.ResolveContract(type).Converter = fallback;
+                if (type.IsValueType)
+                {
+                    resolver.ResolveContract(typeof(Nullable<>).MakeGenericType(type)).Converter = fallback;
+                }
+            }
+        }
 
         public bool CheckConsole(bool force = false) => ConsoleWindow.Check(force) && Config.Console.Enabled;
 
