@@ -811,7 +811,14 @@ namespace Oxide.Core
         {
             foreach (Plugin plugin in RootPluginManager.GetPlugins().Where(p => !p.IsCorePlugin && (skip == null || !skip.Contains(p.Name))).ToArray())
             {
-                UnloadPlugin(plugin.Name);
+                try
+                {
+                    UnloadPlugin(plugin.Name);
+                }
+                catch (Exception ex)
+                {
+                    LogException($"Exception while unloading plugin {plugin.Name}", ex);
+                }
             }
         }
 
@@ -1133,12 +1140,26 @@ namespace Oxide.Core
 
                 foreach (Extension extension in extensionManager.GetAllExtensions())
                 {
-                    extension.OnShutdown();
+                    try
+                    {
+                        extension.OnShutdown();
+                    }
+                    catch (Exception ex)
+                    {
+                        LogException($"Exception while shutting down extension {extension.Name}", ex);
+                    }
                 }
 
                 foreach (string name in extensionManager.GetLibraries())
                 {
-                    extensionManager.GetLibrary(name).Shutdown();
+                    try
+                    {
+                        extensionManager.GetLibrary(name).Shutdown();
+                    }
+                    catch (Exception ex)
+                    {
+                        LogException($"Exception while shutting down library {name}", ex);
+                    }
                 }
 
                 libperm.SaveData();
