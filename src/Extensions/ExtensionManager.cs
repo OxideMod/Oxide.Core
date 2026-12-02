@@ -303,7 +303,7 @@ namespace Oxide.Core.Extensions
             List<string> foundOther = new List<string>();
             string[] ignoredExtensions = { "Oxide.Core.dll", "Oxide.References.dll", "Oxide.Common.dll", "Oxide.Publicize.dll" };
             string[] coreExtensions = {
-                "Oxide.CSharp", "Oxide.JavaScript", "Oxide.Lua", "Oxide.MySql", "Oxide.Python", "Oxide.SQLite", "Oxide.Unity"
+                "Oxide.CSharp", "Oxide.Ferrite", "Oxide.JavaScript", "Oxide.Lua", "Oxide.MySql", "Oxide.Python", "Oxide.SQLite", "Oxide.Unity"
             };
             string[] gameExtensions = {
                 "Oxide.Blackwake", "Oxide.Blockstorm", "Oxide.FortressCraft", "Oxide.FromTheDepths", "Oxide.GangBeasts", "Oxide.Hurtworld",
