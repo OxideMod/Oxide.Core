@@ -112,9 +112,9 @@ namespace Oxide.Core.RemoteConsole
         /// <summary>
         /// Handles messages sent from the clients
         /// </summary>
-        /// <param name="e"></param>
-        /// <param name="connection"></param>
-        private void OnMessage(MessageEventArgs e, WebSocketContext connection)
+        /// <param name="data"></param>
+        /// <param name="endPoint"></param>
+        private void OnMessage(string data, IPEndPoint endPoint)
         {
             if (covalence == null)
             {
@@ -122,7 +122,7 @@ namespace Oxide.Core.RemoteConsole
                 return;
             }
 
-            RemoteMessage message = RemoteMessage.GetMessage(e.Data);
+            RemoteMessage message = RemoteMessage.GetMessage(data);
 
             if (message == null)
             {
@@ -140,7 +140,7 @@ namespace Oxide.Core.RemoteConsole
             string command = fullCommand[0].ToLower();
             string[] args = fullCommand.Skip(1).ToArray();
 
-            if (Interface.CallHook("OnRconCommand", connection.UserEndPoint, command, args) != null)
+            if (Interface.CallHook("OnRconCommand", endPoint, command, args) != null)
             {
                 return;
             }
@@ -202,7 +202,13 @@ namespace Oxide.Core.RemoteConsole
 
             protected override void OnError(ErrorEventArgs e) => Interface.Oxide.LogException(e.Message, e.Exception);
 
-            protected override void OnMessage(MessageEventArgs e) => Parent?.OnMessage(e, Context);
+            protected override void OnMessage(MessageEventArgs e)
+            {
+                string data = e.Data;
+                IPEndPoint endPoint = Context.UserEndPoint;
+                RemoteConsole parent = Parent;
+                Interface.Oxide.NextTick(() => parent?.OnMessage(data, endPoint));
+            }
 
             protected override void OnOpen()
             {

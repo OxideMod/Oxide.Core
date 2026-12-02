@@ -122,32 +122,33 @@ namespace Oxide.Core.Libraries
                 try
                 {
                     // Create the request
-                    request = (HttpWebRequest)System.Net.WebRequest.Create(Url);
-                    request.Method = Method;
-                    request.Credentials = CredentialCache.DefaultCredentials;
-                    request.Proxy = null; // Make sure no proxy is set
-                    request.KeepAlive = false;
-                    request.Timeout = (int)Math.Round((Timeout.Equals(0f) ? WebRequests.Timeout : Timeout) * 1000f);
+                    HttpWebRequest created = (HttpWebRequest)System.Net.WebRequest.Create(Url);
+                    request = created;
+                    created.Method = Method;
+                    created.Credentials = CredentialCache.DefaultCredentials;
+                    created.Proxy = null;
+                    created.KeepAlive = false;
+                    created.Timeout = (int)Math.Round((Timeout.Equals(0f) ? WebRequests.Timeout : Timeout) * 1000f);
 
                     // Backward compatibility
                     if (AllowDecompression && DecompressionMethod == DecompressionMethods.None)
                     {
-                        request.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+                        created.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
                     }
                     else
                     {
-                        request.AutomaticDecompression = DecompressionMethod;
+                        created.AutomaticDecompression = DecompressionMethod;
                     }
 
-                    request.ServicePoint.MaxIdleTime = request.Timeout;
-                    request.ServicePoint.Expect100Continue = ServicePointManager.Expect100Continue;
-                    request.ServicePoint.ConnectionLimit = ServicePointManager.DefaultConnectionLimit;
-                    request.UserAgent = $"Oxide Mod (v{OxideMod.Version}; https://umod.org)";
+                    created.ServicePoint.MaxIdleTime = created.Timeout;
+                    created.ServicePoint.Expect100Continue = ServicePointManager.Expect100Continue;
+                    created.ServicePoint.ConnectionLimit = ServicePointManager.DefaultConnectionLimit;
+                    created.UserAgent = $"Oxide Mod (v{OxideMod.Version}; https://umod.org)";
 
                     // Set webrequest to use assigned IP address
-                    if (!request.RequestUri.IsLoopback && IPAddress.TryParse(Interface.Oxide.Config.Options.WebRequestIP, out IPAddress address))
+                    if (!created.RequestUri.IsLoopback && IPAddress.TryParse(Interface.Oxide.Config.Options.WebRequestIP, out IPAddress address))
                     {
-                        request.ServicePoint.BindIPEndPointDelegate = (servicePoint, remoteEndPoint, retryCount) =>
+                        created.ServicePoint.BindIPEndPointDelegate = (servicePoint, remoteEndPoint, retryCount) =>
                         {
                             return new IPEndPoint(address, 0);
                         };
@@ -158,21 +159,22 @@ namespace Oxide.Core.Libraries
                     if (Body != null)
                     {
                         data = Encoding.UTF8.GetBytes(Body);
-                        request.ContentLength = data.Length;
-                        request.ContentType = "application/x-www-form-urlencoded";
+                        created.ContentLength = data.Length;
+                        created.ContentType = "application/x-www-form-urlencoded";
                     }
 
                     if (RequestHeaders != null)
                     {
-                        request.SetRawHeaders(RequestHeaders);
+                        created.SetRawHeaders(RequestHeaders);
                     }
 
                     // Perform DNS lookup and connect (blocking)
                     if (data.Length > 0)
                     {
-                        request.BeginGetRequestStream(result =>
+                        created.BeginGetRequestStream(result =>
                         {
-                            if (request == null)
+                            HttpWebRequest current = request;
+                            if (current == null)
                             {
                                 return;
                             }
@@ -180,7 +182,7 @@ namespace Oxide.Core.Libraries
                             try
                             {
                                 // Write request body
-                                using (Stream stream = request.EndGetRequestStream(result))
+                                using (Stream stream = current.EndGetRequestStream(result))
                                 {
                                     stream.Write(data, 0, data.Length);
                                 }
@@ -188,7 +190,7 @@ namespace Oxide.Core.Libraries
                             catch (Exception ex)
                             {
                                 ResponseText = FormatWebException(ex, ResponseText ?? string.Empty);
-                                request?.Abort();
+                                current.Abort();
                                 OnComplete();
                                 return;
                             }
@@ -217,11 +219,17 @@ namespace Oxide.Core.Libraries
 
             private void WaitForResponse()
             {
-                IAsyncResult result = request.BeginGetResponse(res =>
+                HttpWebRequest current = request;
+                if (current == null)
+                {
+                    return;
+                }
+
+                IAsyncResult result = current.BeginGetResponse(res =>
                 {
                     try
                     {
-                        using (HttpWebResponse response = (HttpWebResponse)request.EndGetResponse(res))
+                        using (HttpWebResponse response = (HttpWebResponse)current.EndGetResponse(res))
                         {
                             using (Stream stream = response.GetResponseStream())
                             using (StreamReader reader = new StreamReader(stream))
@@ -269,11 +277,11 @@ namespace Oxide.Core.Libraries
                         return;
                     }
 
-                    request.Abort();
+                    current.Abort();
                     OnComplete();
                 }, null);
                 waitHandle = result.AsyncWaitHandle;
-                registeredWaitHandle = ThreadPool.RegisterWaitForSingleObject(waitHandle, OnTimeout, null, request.Timeout, true);
+                registeredWaitHandle = ThreadPool.RegisterWaitForSingleObject(waitHandle, OnTimeout, null, current.Timeout, true);
             }
 
             private void OnTimeout(object state, bool timedOut)

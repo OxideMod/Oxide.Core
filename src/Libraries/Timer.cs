@@ -180,10 +180,27 @@ namespace Oxide.Core.Libraries
                 ExpiresAt = Oxide.Now + delay;
                 Owner = owner;
                 Destroyed = false;
-                if (owner != null)
+            }
+
+            internal void HookOwner()
+            {
+                Plugin owner = Owner;
+                if (owner == null)
                 {
-                    removedFromManager = owner.OnRemovedFromManager.Add(OnRemovedFromManager);
+                    return;
                 }
+
+                Event.Callback<Plugin, PluginManager> hook = owner.OnRemovedFromManager.Add(OnRemovedFromManager);
+                lock (Lock)
+                {
+                    if (!Destroyed && removedFromManager == null)
+                    {
+                        removedFromManager = hook;
+                        return;
+                    }
+                }
+
+                hook.Remove();
             }
 
             /// <summary>
@@ -193,6 +210,7 @@ namespace Oxide.Core.Libraries
             /// <param name="repetitions">Number of repetitions before being destroyed</param>
             public void Reset(float delay = -1, int repetitions = 1)
             {
+                bool revived;
                 lock (Lock)
                 {
                     if (delay < 0)
@@ -206,20 +224,21 @@ namespace Oxide.Core.Libraries
 
                     Repetitions = repetitions;
                     ExpiresAt = Oxide.Now + delay;
+                    revived = Destroyed;
                     if (Destroyed)
                     {
                         Destroyed = false;
-                        Plugin owner = Owner;
-                        if (owner != null)
-                        {
-                            removedFromManager = owner.OnRemovedFromManager.Add(OnRemovedFromManager);
-                        }
                     }
                     else
                     {
                         Remove();
                     }
                     timer.InsertTimer(this);
+                }
+
+                if (revived)
+                {
+                    HookOwner();
                 }
             }
 
@@ -228,6 +247,7 @@ namespace Oxide.Core.Libraries
             /// </summary>
             public bool Destroy()
             {
+                Event.Callback<Plugin, PluginManager> unhook;
                 lock (Lock)
                 {
                     if (Destroyed)
@@ -237,8 +257,10 @@ namespace Oxide.Core.Libraries
 
                     Destroyed = true;
                     Remove();
-                    Event.Remove(ref removedFromManager);
+                    unhook = removedFromManager;
+                    removedFromManager = null;
                 }
+                unhook?.Remove();
                 return true;
             }
 
@@ -247,6 +269,7 @@ namespace Oxide.Core.Libraries
             /// </summary>
             public bool DestroyToPool()
             {
+                Event.Callback<Plugin, PluginManager> unhook;
                 lock (Lock)
                 {
                     if (Destroyed)
@@ -257,9 +280,14 @@ namespace Oxide.Core.Libraries
                     Destroyed = true;
                     Callback = null;
                     Remove();
-                    Event.Remove(ref removedFromManager);
+                    unhook = removedFromManager;
+                    removedFromManager = null;
+                }
+                unhook?.Remove();
+                lock (Lock)
+                {
                     Queue<TimerInstance> pooled_instances = Pool;
-                    if (pooled_instances.Count < MaxPooled)
+                    if (Destroyed && pooled_instances.Count < MaxPooled)
                     {
                         pooled_instances.Enqueue(this);
                     }
@@ -431,9 +459,9 @@ namespace Oxide.Core.Libraries
 
         internal TimerInstance AddTimer(int repetitions, float delay, Action callback, Plugin owner = null)
         {
+            TimerInstance timer;
             lock (Lock)
             {
-                TimerInstance timer;
                 Queue<TimerInstance> pooled_instances = TimerInstance.Pool;
                 if (pooled_instances.Count > 0)
                 {
@@ -445,8 +473,10 @@ namespace Oxide.Core.Libraries
                     timer = new TimerInstance(this, repetitions, delay, callback, owner);
                 }
                 InsertTimer(timer, timer.ExpiresAt < Oxide.Now);
-                return timer;
             }
+
+            timer.HookOwner();
+            return timer;
         }
 
         private void InsertTimer(TimerInstance timer, bool in_past = false)

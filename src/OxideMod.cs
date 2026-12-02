@@ -123,6 +123,7 @@ namespace Oxide.Core
         /// </summary>
         public void Load()
         {
+            Plugin.MainThreadId = Environment.CurrentManagedThreadId;
             debugCallback = Interface.DebugCallback;
             RootDirectory = Environment.CurrentDirectory;
             if (RootDirectory.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)))

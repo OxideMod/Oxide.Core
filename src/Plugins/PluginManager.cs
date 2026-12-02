@@ -12,38 +12,47 @@ namespace Oxide.Core.Plugins
     /// </summary>
     public sealed class PluginManager
     {
-        private enum SubscriptionChangeType : byte
-        {
-            Subscribe = 0,
-            Unsubscribe = 1
-        }
-
-        private struct SubscriptionChange
-        {
-            public Plugin Plugin { get; }
-
-            public SubscriptionChangeType Change { get; }
-
-            public SubscriptionChange(Plugin plugin, SubscriptionChangeType type)
-            {
-                Plugin = plugin;
-                Change = type;
-            }
-        }
-
         private class HookSubscriptions
         {
-            public IList<Plugin> Plugins { get; }
+            private static readonly Plugin[] None = new Plugin[0];
 
-            public int CallDepth { get; set; }
+            public volatile Plugin[] Plugins = None;
 
-            public Queue<SubscriptionChange> PendingChanges { get; }
+            private readonly object syncRoot = new object();
 
-            public HookSubscriptions()
+            public void Add(Plugin plugin)
             {
-                Plugins = new List<Plugin>();
-                PendingChanges = new Queue<SubscriptionChange>();
-                CallDepth = 0;
+                lock (syncRoot)
+                {
+                    Plugin[] old = Plugins;
+                    if (Array.IndexOf(old, plugin) >= 0)
+                    {
+                        return;
+                    }
+
+                    Plugin[] copy = new Plugin[old.Length + 1];
+                    Array.Copy(old, copy, old.Length);
+                    copy[old.Length] = plugin;
+                    Plugins = copy;
+                }
+            }
+
+            public void Remove(Plugin plugin)
+            {
+                lock (syncRoot)
+                {
+                    Plugin[] old = Plugins;
+                    int index = Array.IndexOf(old, plugin);
+                    if (index < 0)
+                    {
+                        return;
+                    }
+
+                    Plugin[] copy = new Plugin[old.Length - 1];
+                    Array.Copy(old, 0, copy, 0, index);
+                    Array.Copy(old, index + 1, copy, index, old.Length - index - 1);
+                    Plugins = copy;
+                }
             }
         }
 
@@ -68,16 +77,15 @@ namespace Oxide.Core.Plugins
         public event PluginEvent OnPluginRemoved;
 
         // All loaded plugins
-        private readonly IDictionary<string, Plugin> loadedPlugins;
+        private volatile Dictionary<string, Plugin> loadedPlugins;
+        private readonly object loadedPluginsLock = new object();
 
         // All hook subscriptions
-        private readonly IDictionary<string, HookSubscriptions> hookSubscriptions;
+        private volatile Dictionary<string, HookSubscriptions> hookSubscriptions;
+        private readonly object hookSubscriptionsLock = new object();
 
         // Stores the last time a deprecation warning was printed for a specific hook
         private readonly Dictionary<string, float> lastDeprecatedWarningAt = new Dictionary<string, float>();
-
-        // Re-usable conflict list used for hook calls
-        private readonly List<string> hookConflicts = new List<string>();
 
         private IArrayPool<object> ObjectPool { get; }
 
@@ -99,12 +107,16 @@ namespace Oxide.Core.Plugins
         /// <param name="plugin"></param>
         public bool AddPlugin(Plugin plugin)
         {
-            if (loadedPlugins.ContainsKey(plugin.Name))
+            lock (loadedPluginsLock)
             {
-                return false;
+                if (loadedPlugins.ContainsKey(plugin.Name))
+                {
+                    return false;
+                }
+
+                loadedPlugins = new Dictionary<string, Plugin>(loadedPlugins) { [plugin.Name] = plugin };
             }
 
-            loadedPlugins.Add(plugin.Name, plugin);
             plugin.HandleAddedToManager(this);
             OnPluginAdded?.Invoke(plugin);
             return true;
@@ -117,20 +129,21 @@ namespace Oxide.Core.Plugins
         /// <returns></returns>
         public bool RemovePlugin(Plugin plugin)
         {
-            if (!loadedPlugins.Remove(plugin.Name))
+            lock (loadedPluginsLock)
             {
-                return false;
+                if (!loadedPlugins.ContainsKey(plugin.Name))
+                {
+                    return false;
+                }
+
+                Dictionary<string, Plugin> remaining = new Dictionary<string, Plugin>(loadedPlugins);
+                remaining.Remove(plugin.Name);
+                loadedPlugins = remaining;
             }
 
-            lock (hookSubscriptions)
+            foreach (HookSubscriptions sub in hookSubscriptions.Values)
             {
-                foreach (HookSubscriptions sub in hookSubscriptions.Values)
-                {
-                    if (sub.Plugins.Contains(plugin))
-                    {
-                        sub.Plugins.Remove(plugin);
-                    }
-                }
+                sub.Remove(plugin);
             }
 
             plugin.HandleRemovedFromManager(this);
@@ -168,26 +181,19 @@ namespace Oxide.Core.Plugins
 
             HookSubscriptions sublist;
 
-            lock (hookSubscriptions)
+            if (!hookSubscriptions.TryGetValue(hook, out sublist))
             {
-                if (!hookSubscriptions.TryGetValue(hook, out sublist))
+                lock (hookSubscriptionsLock)
                 {
-                    sublist = new HookSubscriptions();
-                    hookSubscriptions[hook] = sublist;
+                    if (!hookSubscriptions.TryGetValue(hook, out sublist))
+                    {
+                        sublist = new HookSubscriptions();
+                        hookSubscriptions = new Dictionary<string, HookSubscriptions>(hookSubscriptions) { [hook] = sublist };
+                    }
                 }
             }
 
-            // Avoids modifying the plugin list while iterating over it during a hook call
-            if (sublist.CallDepth > 0)
-            {
-                sublist.PendingChanges.Enqueue(new SubscriptionChange(plugin, SubscriptionChangeType.Subscribe));
-                return;
-            }
-
-            if (!sublist.Plugins.Contains(plugin))
-            {
-                sublist.Plugins.Add(plugin);
-            }
+            sublist.Add(plugin);
             //Logger.Write(LogType.Debug, $"Plugin {plugin.Name} is subscribing to hook '{hook}'!");
         }
 
@@ -205,22 +211,12 @@ namespace Oxide.Core.Plugins
 
             HookSubscriptions sublist;
 
-            lock (hookSubscriptions)
+            if (!hookSubscriptions.TryGetValue(hook, out sublist))
             {
-                if (!hookSubscriptions.TryGetValue(hook, out sublist))
-                {
-                    return;
-                }
-            }
-
-            // Avoids modifying the plugin list while iterating over it during a hook call
-            if (sublist.CallDepth > 0)
-            {
-                sublist.PendingChanges.Enqueue(new SubscriptionChange(plugin, SubscriptionChangeType.Unsubscribe));
                 return;
             }
 
-            sublist.Plugins.Remove(plugin);
+            sublist.Remove(plugin);
             //Logger.Write(LogType.Debug, $"Plugin {plugin.Name} is unsubscribing to hook '{hook}'!");
         }
 
@@ -235,118 +231,93 @@ namespace Oxide.Core.Plugins
             HookSubscriptions subscriptions;
 
             // Locate the sublist
-            lock (hookSubscriptions)
-            {
-                if (!hookSubscriptions.TryGetValue(hook, out subscriptions))
-                {
-                    return null;
-                }
-            }
-
-
-            if (subscriptions.Plugins.Count == 0)
+            if (!hookSubscriptions.TryGetValue(hook, out subscriptions))
             {
                 return null;
             }
 
-            // Loop each item
-            object[] values = ObjectPool.Take(subscriptions.Plugins.Count);
+            Plugin[] plugins = subscriptions.Plugins;
+            if (plugins.Length == 0)
+            {
+                return null;
+            }
+
+            object[] values = null;
             int returnCount = 0;
+            int finalIndex = 0;
             object finalValue = null;
             Plugin finalPlugin = null;
 
-            subscriptions.CallDepth++;
-
-            try
+            for (int i = 0; i < plugins.Length; i++)
             {
-                for (int i = 0; i < subscriptions.Plugins.Count; i++)
+                Plugin plugin = plugins[i];
+                if (plugin.Manager != this)
                 {
-                    Plugin plugin = subscriptions.Plugins[i];
-                    // Call the hook
-                    object value = plugin.CallHook(hook, args);
-                    if (value != null)
+                    continue;
+                }
+
+                object value = plugin.CallHook(hook, args);
+                if (value != null)
+                {
+                    if (returnCount == 1)
+                    {
+                        values = ObjectPool.Take(plugins.Length);
+                        values[finalIndex] = finalValue;
+                    }
+
+                    if (values != null)
                     {
                         values[i] = value;
-                        finalValue = value;
-                        finalPlugin = plugin;
-                        returnCount++;
                     }
+
+                    finalIndex = i;
+                    finalValue = value;
+                    finalPlugin = plugin;
+                    returnCount++;
                 }
-
-                // Is there a return value?
-                if (returnCount == 0)
-                {
-                    ObjectPool.Return(values);
-                    return null;
-                }
-
-                if (returnCount > 1 && finalValue != null)
-                {
-                    // Notify log of hook conflict
-                    hookConflicts.Clear();
-                    for (int i = 0; i < subscriptions.Plugins.Count; i++)
-                    {
-                        Plugin plugin = subscriptions.Plugins[i];
-                        object value = values[i];
-                        if (value == null)
-                        {
-                            continue;
-                        }
-
-                        Type valueType = value.GetType();
-                        if (valueType.IsValueType)
-                        {
-                            if (!value.Equals(finalValue))
-                            {
-                                hookConflicts.Add($"{plugin.Name} - {value} ({valueType.Name})");
-                            }
-                        }
-                        else
-                        {
-                            if (value != finalValue)
-                            {
-                                hookConflicts.Add($"{plugin.Name} - {value} ({valueType.Name})");
-                            }
-                        }
-                    }
-                    if (hookConflicts.Count > 0)
-                    {
-                        hookConflicts.Add($"{finalPlugin.Name} ({finalValue} ({finalValue.GetType().Name}))");
-                        Logger.Write(LogType.Warning, "Calling hook {0} resulted in a conflict between the following plugins: {1}", hook, hookConflicts.JoinValues(", "));
-                    }
-                }
-
-                ObjectPool.Return(values);
             }
-            finally
+
+            if (values != null)
             {
-                subscriptions.CallDepth--;
-                if (subscriptions.CallDepth == 0)
-                {
-                    ProcessHookChanges(subscriptions);
-                }
+                LogConflicts(hook, plugins, values, finalValue, finalPlugin);
+                ObjectPool.Return(values);
             }
 
             return finalValue;
         }
 
-        private void ProcessHookChanges(HookSubscriptions subscriptions)
+        private void LogConflicts(string hook, Plugin[] plugins, object[] values, object finalValue, Plugin finalPlugin)
         {
-            while (subscriptions.PendingChanges.Count != 0)
+            List<string> hookConflicts = new List<string>();
+            for (int i = 0; i < plugins.Length; i++)
             {
-                SubscriptionChange change = subscriptions.PendingChanges.Dequeue();
-
-                if (change.Change == SubscriptionChangeType.Subscribe)
+                Plugin plugin = plugins[i];
+                object value = values[i];
+                if (value == null)
                 {
-                    if (!subscriptions.Plugins.Contains(change.Plugin))
+                    continue;
+                }
+
+                Type valueType = value.GetType();
+                if (valueType.IsValueType)
+                {
+                    if (!value.Equals(finalValue))
                     {
-                        subscriptions.Plugins.Add(change.Plugin);
+                        hookConflicts.Add($"{plugin.Name} - {value} ({valueType.Name})");
                     }
                 }
                 else
                 {
-                    subscriptions.Plugins.Remove(change.Plugin);
+                    if (value != finalValue)
+                    {
+                        hookConflicts.Add($"{plugin.Name} - {value} ({valueType.Name})");
+                    }
                 }
+            }
+            if (hookConflicts.Count > 0)
+            {
+                hookConflicts.Add($"{finalPlugin.Name} ({finalValue} ({finalValue.GetType().Name}))");
+                Logger.Write(LogType.Warning, "Calling hook {0} resulted in a conflict between the following plugins: {1}", hook, hookConflicts.JoinValues(", "));
             }
         }
 
@@ -362,28 +333,34 @@ namespace Oxide.Core.Plugins
         {
             HookSubscriptions subscriptions;
 
-            lock (hookSubscriptions)
+            if (!hookSubscriptions.TryGetValue(oldHook, out subscriptions))
             {
-                if (!hookSubscriptions.TryGetValue(oldHook, out subscriptions))
-                {
-                    return null;
-                }
+                return null;
             }
 
-
-            if (subscriptions.Plugins.Count == 0)
+            Plugin[] plugins = subscriptions.Plugins;
+            if (plugins.Length == 0)
             {
                 return null;
             }
 
             float now = Interface.Oxide.Now;
-            if (!lastDeprecatedWarningAt.TryGetValue(oldHook, out float lastWarningAt) || now - lastWarningAt > 3600f)
+            bool warn;
+            lock (lastDeprecatedWarningAt)
             {
-                lastDeprecatedWarningAt[oldHook] = now;
-                string users = null;
-                for (int i = 0; i < subscriptions.Plugins.Count; i++)
+                warn = !lastDeprecatedWarningAt.TryGetValue(oldHook, out float lastWarningAt) || now - lastWarningAt > 3600f;
+                if (warn)
                 {
-                    Plugin plugin = subscriptions.Plugins[i];
+                    lastDeprecatedWarningAt[oldHook] = now;
+                }
+            }
+
+            if (warn)
+            {
+                string users = null;
+                for (int i = 0; i < plugins.Length; i++)
+                {
+                    Plugin plugin = plugins[i];
                     if (!plugin.IsCorePlugin && plugin is CSPlugin csPlugin && csPlugin.HasMatchingHook(oldHook, args))
                     {
                         string user = $"'{plugin.Name} v{plugin.Version}'";

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace Oxide.Core
 {
@@ -9,68 +10,32 @@ namespace Oxide.Core
 
         public static void Remove(ref Callback callback)
         {
-            if (callback == null)
-            {
-                return;
-            }
-
-            callback.Remove();
-            callback = null;
+            Interlocked.Exchange(ref callback, null)?.Remove();
         }
 
         public static void Remove<T1>(ref Callback<T1> callback)
         {
-            if (callback == null)
-            {
-                return;
-            }
-
-            callback.Remove();
-            callback = null;
+            Interlocked.Exchange(ref callback, null)?.Remove();
         }
 
         public static void Remove<T1, T2>(ref Callback<T1, T2> callback)
         {
-            if (callback == null)
-            {
-                return;
-            }
-
-            callback.Remove();
-            callback = null;
+            Interlocked.Exchange(ref callback, null)?.Remove();
         }
 
         public static void Remove<T1, T2, T3>(ref Callback<T1, T2, T3> callback)
         {
-            if (callback == null)
-            {
-                return;
-            }
-
-            callback.Remove();
-            callback = null;
+            Interlocked.Exchange(ref callback, null)?.Remove();
         }
 
         public static void Remove<T1, T2, T3, T4>(ref Callback<T1, T2, T3, T4> callback)
         {
-            if (callback == null)
-            {
-                return;
-            }
-
-            callback.Remove();
-            callback = null;
+            Interlocked.Exchange(ref callback, null)?.Remove();
         }
 
         public static void Remove<T1, T2, T3, T4, T5>(ref Callback<T1, T2, T3, T4, T5> callback)
         {
-            if (callback == null)
-            {
-                return;
-            }
-
-            callback.Remove();
-            callback = null;
+            Interlocked.Exchange(ref callback, null)?.Remove();
         }
 
         public class Callback
@@ -106,43 +71,56 @@ namespace Oxide.Core
             public void Remove()
             {
                 Event handler = Handler;
-                Callback next = Next;
-                Callback previous = Previous;
-                if (previous == null)
+                if (handler == null)
                 {
-                    handler.First = next;
+                    return;
                 }
-                else
+
+                lock (handler.Lock)
                 {
-                    previous.Next = next;
-                    if (next == null)
+                    if (Handler != handler)
                     {
-                        handler.Last = previous;
+                        return;
                     }
-                }
-                if (next == null)
-                {
-                    handler.Last = previous;
-                }
-                else
-                {
-                    next.Previous = previous;
+
+                    Callback next = Next;
+                    Callback previous = Previous;
                     if (previous == null)
                     {
                         handler.First = next;
                     }
+                    else
+                    {
+                        previous.Next = next;
+                        if (next == null)
+                        {
+                            handler.Last = previous;
+                        }
+                    }
+                    if (next == null)
+                    {
+                        handler.Last = previous;
+                    }
+                    else
+                    {
+                        next.Previous = previous;
+                        if (previous == null)
+                        {
+                            handler.First = next;
+                        }
+                    }
+                    if (handler.Invoking)
+                    {
+                        handler.RemovedQueue.Enqueue(this);
+                    }
+                    else
+                    {
+                        Previous = null;
+                        Next = null;
+                    }
+                    Invoke = null;
+                    Handler = null;
                 }
-                if (handler.Invoking)
-                {
-                    handler.RemovedQueue.Enqueue(this);
-                }
-                else
-                {
-                    Previous = null;
-                    Next = null;
-                }
-                Invoke = null;
-                Handler = null;
             }
         }
 
@@ -179,43 +157,56 @@ namespace Oxide.Core
             public void Remove()
             {
                 Event<T> handler = Handler;
-                Callback<T> next = Next;
-                Callback<T> previous = Previous;
-                if (previous == null)
+                if (handler == null)
                 {
-                    handler.First = next;
+                    return;
                 }
-                else
+
+                lock (handler.Lock)
                 {
-                    previous.Next = next;
-                    if (next == null)
+                    if (Handler != handler)
                     {
-                        handler.Last = previous;
+                        return;
                     }
-                }
-                if (next == null)
-                {
-                    handler.Last = previous;
-                }
-                else
-                {
-                    next.Previous = previous;
+
+                    Callback<T> next = Next;
+                    Callback<T> previous = Previous;
                     if (previous == null)
                     {
                         handler.First = next;
                     }
+                    else
+                    {
+                        previous.Next = next;
+                        if (next == null)
+                        {
+                            handler.Last = previous;
+                        }
+                    }
+                    if (next == null)
+                    {
+                        handler.Last = previous;
+                    }
+                    else
+                    {
+                        next.Previous = previous;
+                        if (previous == null)
+                        {
+                            handler.First = next;
+                        }
+                    }
+                    if (handler.Invoking)
+                    {
+                        handler.RemovedQueue.Enqueue(this);
+                    }
+                    else
+                    {
+                        Previous = null;
+                        Next = null;
+                    }
+                    Invoke = null;
+                    Handler = null;
                 }
-                if (handler.Invoking)
-                {
-                    handler.RemovedQueue.Enqueue(this);
-                }
-                else
-                {
-                    Previous = null;
-                    Next = null;
-                }
-                Invoke = null;
-                Handler = null;
             }
         }
 
@@ -252,43 +243,56 @@ namespace Oxide.Core
             public void Remove()
             {
                 Event<T1, T2> handler = Handler;
-                Callback<T1, T2> next = Next;
-                Callback<T1, T2> previous = Previous;
-                if (previous == null)
+                if (handler == null)
                 {
-                    handler.First = next;
+                    return;
                 }
-                else
+
+                lock (handler.Lock)
                 {
-                    previous.Next = next;
-                    if (next == null)
+                    if (Handler != handler)
                     {
-                        handler.Last = previous;
+                        return;
                     }
-                }
-                if (next == null)
-                {
-                    handler.Last = previous;
-                }
-                else
-                {
-                    next.Previous = previous;
+
+                    Callback<T1, T2> next = Next;
+                    Callback<T1, T2> previous = Previous;
                     if (previous == null)
                     {
                         handler.First = next;
                     }
+                    else
+                    {
+                        previous.Next = next;
+                        if (next == null)
+                        {
+                            handler.Last = previous;
+                        }
+                    }
+                    if (next == null)
+                    {
+                        handler.Last = previous;
+                    }
+                    else
+                    {
+                        next.Previous = previous;
+                        if (previous == null)
+                        {
+                            handler.First = next;
+                        }
+                    }
+                    if (handler.Invoking)
+                    {
+                        handler.RemovedQueue.Enqueue(this);
+                    }
+                    else
+                    {
+                        Previous = null;
+                        Next = null;
+                    }
+                    Invoke = null;
+                    Handler = null;
                 }
-                if (handler.Invoking)
-                {
-                    handler.RemovedQueue.Enqueue(this);
-                }
-                else
-                {
-                    Previous = null;
-                    Next = null;
-                }
-                Invoke = null;
-                Handler = null;
             }
         }
 
@@ -325,43 +329,56 @@ namespace Oxide.Core
             public void Remove()
             {
                 Event<T1, T2, T3> handler = Handler;
-                Callback<T1, T2, T3> next = Next;
-                Callback<T1, T2, T3> previous = Previous;
-                if (previous == null)
+                if (handler == null)
                 {
-                    handler.First = next;
+                    return;
                 }
-                else
+
+                lock (handler.Lock)
                 {
-                    previous.Next = next;
-                    if (next == null)
+                    if (Handler != handler)
                     {
-                        handler.Last = previous;
+                        return;
                     }
-                }
-                if (next == null)
-                {
-                    handler.Last = previous;
-                }
-                else
-                {
-                    next.Previous = previous;
+
+                    Callback<T1, T2, T3> next = Next;
+                    Callback<T1, T2, T3> previous = Previous;
                     if (previous == null)
                     {
                         handler.First = next;
                     }
+                    else
+                    {
+                        previous.Next = next;
+                        if (next == null)
+                        {
+                            handler.Last = previous;
+                        }
+                    }
+                    if (next == null)
+                    {
+                        handler.Last = previous;
+                    }
+                    else
+                    {
+                        next.Previous = previous;
+                        if (previous == null)
+                        {
+                            handler.First = next;
+                        }
+                    }
+                    if (handler.Invoking)
+                    {
+                        handler.RemovedQueue.Enqueue(this);
+                    }
+                    else
+                    {
+                        Previous = null;
+                        Next = null;
+                    }
+                    Invoke = null;
+                    Handler = null;
                 }
-                if (handler.Invoking)
-                {
-                    handler.RemovedQueue.Enqueue(this);
-                }
-                else
-                {
-                    Previous = null;
-                    Next = null;
-                }
-                Invoke = null;
-                Handler = null;
             }
         }
 
@@ -398,43 +415,56 @@ namespace Oxide.Core
             public void Remove()
             {
                 Event<T1, T2, T3, T4> handler = Handler;
-                Callback<T1, T2, T3, T4> next = Next;
-                Callback<T1, T2, T3, T4> previous = Previous;
-                if (previous == null)
+                if (handler == null)
                 {
-                    handler.First = next;
+                    return;
                 }
-                else
+
+                lock (handler.Lock)
                 {
-                    previous.Next = next;
-                    if (next == null)
+                    if (Handler != handler)
                     {
-                        handler.Last = previous;
+                        return;
                     }
-                }
-                if (next == null)
-                {
-                    handler.Last = previous;
-                }
-                else
-                {
-                    next.Previous = previous;
+
+                    Callback<T1, T2, T3, T4> next = Next;
+                    Callback<T1, T2, T3, T4> previous = Previous;
                     if (previous == null)
                     {
                         handler.First = next;
                     }
+                    else
+                    {
+                        previous.Next = next;
+                        if (next == null)
+                        {
+                            handler.Last = previous;
+                        }
+                    }
+                    if (next == null)
+                    {
+                        handler.Last = previous;
+                    }
+                    else
+                    {
+                        next.Previous = previous;
+                        if (previous == null)
+                        {
+                            handler.First = next;
+                        }
+                    }
+                    if (handler.Invoking)
+                    {
+                        handler.RemovedQueue.Enqueue(this);
+                    }
+                    else
+                    {
+                        Previous = null;
+                        Next = null;
+                    }
+                    Invoke = null;
+                    Handler = null;
                 }
-                if (handler.Invoking)
-                {
-                    handler.RemovedQueue.Enqueue(this);
-                }
-                else
-                {
-                    Previous = null;
-                    Next = null;
-                }
-                Invoke = null;
-                Handler = null;
             }
         }
 
@@ -471,43 +501,56 @@ namespace Oxide.Core
             public void Remove()
             {
                 Event<T1, T2, T3, T4, T5> handler = Handler;
-                Callback<T1, T2, T3, T4, T5> next = Next;
-                Callback<T1, T2, T3, T4, T5> previous = Previous;
-                if (previous == null)
+                if (handler == null)
                 {
-                    handler.First = next;
+                    return;
                 }
-                else
+
+                lock (handler.Lock)
                 {
-                    previous.Next = next;
-                    if (next == null)
+                    if (Handler != handler)
                     {
-                        handler.Last = previous;
+                        return;
                     }
-                }
-                if (next == null)
-                {
-                    handler.Last = previous;
-                }
-                else
-                {
-                    next.Previous = previous;
+
+                    Callback<T1, T2, T3, T4, T5> next = Next;
+                    Callback<T1, T2, T3, T4, T5> previous = Previous;
                     if (previous == null)
                     {
                         handler.First = next;
                     }
+                    else
+                    {
+                        previous.Next = next;
+                        if (next == null)
+                        {
+                            handler.Last = previous;
+                        }
+                    }
+                    if (next == null)
+                    {
+                        handler.Last = previous;
+                    }
+                    else
+                    {
+                        next.Previous = previous;
+                        if (previous == null)
+                        {
+                            handler.First = next;
+                        }
+                    }
+                    if (handler.Invoking)
+                    {
+                        handler.RemovedQueue.Enqueue(this);
+                    }
+                    else
+                    {
+                        Previous = null;
+                        Next = null;
+                    }
+                    Invoke = null;
+                    Handler = null;
                 }
-                if (handler.Invoking)
-                {
-                    handler.RemovedQueue.Enqueue(this);
-                }
-                else
-                {
-                    Previous = null;
-                    Next = null;
-                }
-                Invoke = null;
-                Handler = null;
             }
         }
 

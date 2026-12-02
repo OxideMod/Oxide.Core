@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Threading;
 using Oxide.Core.Configuration;
 using Oxide.Core.Libraries;
 using Oxide.Core.Libraries.Covalence;
@@ -139,20 +140,49 @@ namespace Oxide.Core.Plugins
         /// Gets or sets the total hook time
         /// </summary>
         /// <value>The total hook time.</value>
-        public double TotalHookTime { get; internal set; }
-        public long TotalHookMemory { get; internal set; }
-        private long _currentMemoryUsed { get; set; }
+        public double TotalHookTime
+        {
+            get => mainHookTime + Volatile.Read(ref otherHookTime);
+            internal set
+            {
+                mainHookTime = value;
+                Volatile.Write(ref otherHookTime, 0);
+            }
+        }
 
-        // Used to measure time spent in this plugin
-        private Stopwatch trackStopwatch = new Stopwatch();
-        private Stopwatch stopwatch = new Stopwatch();
-        //private float trackStartAt;
-        private float averageAt;
-        private double sum;
-        private int preHookGcCount;
+        public long TotalHookMemory
+        {
+            get => mainHookMemory + Interlocked.Read(ref otherHookMemory);
+            internal set
+            {
+                mainHookMemory = value;
+                Interlocked.Exchange(ref otherHookMemory, 0);
+            }
+        }
 
-        // The depth of hook call nesting
-        protected int nestcount;
+        private double mainHookTime;
+        private long mainHookMemory;
+        private double otherHookTime;
+        private long otherHookMemory;
+
+        internal static int MainThreadId;
+
+        private sealed class TrackState
+        {
+            public long StartedAt;
+            public long MemoryAtStart;
+            public float AverageAt;
+            public double Sum;
+            public int PreHookGcCount;
+            public int Depth;
+        }
+
+        private readonly TrackState mainState = new TrackState();
+        private readonly ThreadLocal<TrackState> trackStates = new ThreadLocal<TrackState>(() => new TrackState());
+
+        private TrackState CurrentTrackState => Environment.CurrentManagedThreadId == MainThreadId ? mainState : trackStates.Value;
+
+        protected int nestcount => CurrentTrackState.Depth;
 
         private class CommandInfo
         {
@@ -248,18 +278,24 @@ namespace Oxide.Core.Plugins
         public object CallHook(string hook, params object[] args)
         {
             float startedAt = 0f;
-            if (!IsCorePlugin && nestcount == 0)
+            long startedTimestamp = 0;
+            TrackState state = IsCorePlugin ? null : CurrentTrackState;
+            if (state != null && state.Depth == 0)
             {
-                preHookGcCount = GC.CollectionCount(0);
+                state.PreHookGcCount = GC.CollectionCount(0);
                 startedAt = Interface.Oxide.Now;
-                stopwatch.Start();
-                if (averageAt < 1)
+                startedTimestamp = Stopwatch.GetTimestamp();
+                if (state.AverageAt < 1)
                 {
-                    averageAt = startedAt;
+                    state.AverageAt = startedAt;
                 }
+
+                TrackStart(state, startedTimestamp);
             }
-            TrackStart();
-            nestcount++;
+            if (state != null)
+            {
+                state.Depth++;
+            }
             try
             {
                 return OnCallHook(hook, args);
@@ -271,34 +307,41 @@ namespace Oxide.Core.Plugins
             }
             finally
             {
-                nestcount--;
-                TrackEnd();
+                if (state != null)
+                {
+                    state.Depth--;
+                }
+                long endedTimestamp = 0;
+                if (startedTimestamp != 0)
+                {
+                    endedTimestamp = Stopwatch.GetTimestamp();
+                    TrackEnd(state, endedTimestamp);
+                }
+
                 if (startedAt > 0)
                 {
-                    stopwatch.Stop();
-                    double duration = stopwatch.Elapsed.TotalSeconds;
+                    double duration = (double)(endedTimestamp - startedTimestamp) / Stopwatch.Frequency;
                     if (duration > 0.1)
                     {
-                        string suffix = preHookGcCount == GC.CollectionCount(0) ? string.Empty : " [GARBAGE COLLECT]";
+                        string suffix = state.PreHookGcCount == GC.CollectionCount(0) ? string.Empty : " [GARBAGE COLLECT]";
                         Interface.Oxide.LogWarning($"Calling '{hook}' on '{Name} v{Version}' took {duration * 1000:0}ms{suffix}");
                     }
-                    stopwatch.Reset();
-                    double total = sum + duration;
+                    double total = state.Sum + duration;
                     double endedAt = startedAt + duration;
-                    if (endedAt - averageAt > 10)
+                    if (endedAt - state.AverageAt > 10)
                     {
-                        total /= endedAt - averageAt;
+                        total /= endedAt - state.AverageAt;
                         if (total > 0.1)
                         {
-                            string suffix = preHookGcCount == GC.CollectionCount(0) ? string.Empty : " [GARBAGE COLLECT]";
-                            Interface.Oxide.LogWarning($"Calling '{hook}' on '{Name} v{Version}' took average {sum * 1000:0}ms{suffix}");
+                            string suffix = state.PreHookGcCount == GC.CollectionCount(0) ? string.Empty : " [GARBAGE COLLECT]";
+                            Interface.Oxide.LogWarning($"Calling '{hook}' on '{Name} v{Version}' took average {state.Sum * 1000:0}ms{suffix}");
                         }
-                        sum = 0;
-                        averageAt = 0;
+                        state.Sum = 0;
+                        state.AverageAt = 0;
                     }
                     else
                     {
-                        sum = total;
+                        state.Sum = total;
                     }
                 }
             }
@@ -337,42 +380,86 @@ namespace Oxide.Core.Plugins
 
         public void TrackStart()
         {
-            if (IsCorePlugin || nestcount > 0)
+            if (IsCorePlugin)
             {
                 return;
             }
 
-            Stopwatch stopwatch = trackStopwatch;
-            if (stopwatch.IsRunning)
+            TrackState state = CurrentTrackState;
+            if (state.Depth > 0)
             {
                 return;
             }
 
-            _currentMemoryUsed = GetMemory();
-            stopwatch.Start();
+            TrackStart(state, Stopwatch.GetTimestamp());
+        }
+
+        private static void TrackStart(TrackState state, long timestamp)
+        {
+            if (state.StartedAt != 0)
+            {
+                return;
+            }
+
+            state.MemoryAtStart = GetMemory();
+            state.StartedAt = timestamp;
         }
 
         public void TrackEnd()
         {
-            if (IsCorePlugin || nestcount > 0)
+            if (IsCorePlugin)
             {
                 return;
             }
 
-            Stopwatch stopwatch = trackStopwatch;
-            if (!stopwatch.IsRunning)
+            TrackState state = CurrentTrackState;
+            if (state.Depth > 0)
             {
                 return;
             }
 
-            stopwatch.Stop();
-            TotalHookTime += stopwatch.Elapsed.TotalSeconds;
-            TotalHookMemory += Math.Max(0, GetMemory() - _currentMemoryUsed);
-            stopwatch.Reset();
+            TrackEnd(state, Stopwatch.GetTimestamp());
         }
 
+        private void TrackEnd(TrackState state, long timestamp)
+        {
+            if (state.StartedAt == 0)
+            {
+                return;
+            }
+
+            double seconds = (double)(timestamp - state.StartedAt) / Stopwatch.Frequency;
+            long memory = Math.Max(0, GetMemory() - state.MemoryAtStart);
+            state.StartedAt = 0;
+            if (state == mainState)
+            {
+                mainHookTime += seconds;
+                mainHookMemory += memory;
+                return;
+            }
+
+            double seen = Volatile.Read(ref otherHookTime);
+            while (true)
+            {
+                double found = Interlocked.CompareExchange(ref otherHookTime, seen + seconds, seen);
+                if (found.Equals(seen))
+                {
+                    break;
+                }
+
+                seen = found;
+            }
+
+            Interlocked.Add(ref otherHookMemory, memory);
+        }
+
+#if NET
+        private static long GetMemory()
+            => GC.GetAllocatedBytesForCurrentThread();
+#else
         private static long GetMemory()
             => GC.GetTotalMemory(false);
+#endif
 
         #region Config
 
