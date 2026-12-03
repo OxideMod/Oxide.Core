@@ -61,6 +61,7 @@ namespace Oxide.Core
         public string RootDirectory { get; private set; }
 
         public string ExtensionDirectory { get; private set; }
+        public string UserExtensionDirectory { get; private set; }
         public string InstanceDirectory { get; private set; }
         public string PluginDirectory { get; private set; }
         public string ConfigDirectory { get; private set; }
@@ -199,6 +200,12 @@ namespace Oxide.Core
             if (!Directory.Exists(PluginDirectory))
             {
                 Directory.CreateDirectory(PluginDirectory);
+            }
+
+            UserExtensionDirectory = Path.Combine(InstanceDirectory, Utility.CleanPath("extensions"));
+            if (!Directory.Exists(UserExtensionDirectory))
+            {
+                Directory.CreateDirectory(UserExtensionDirectory);
             }
 
             RegisterLibrarySearchPath(Path.Combine(ExtensionDirectory, IntPtr.Size == 8 ? "x64" : "x86"));

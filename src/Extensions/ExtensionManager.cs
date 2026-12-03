@@ -21,6 +21,19 @@ namespace Oxide.Core.Extensions
         // The search patterns for extensions
         private const string extSearchPattern = "Oxide.*.dll";
 
+        private static readonly string[] ignoredExtensions = { "Oxide.Core.dll", "Oxide.References.dll", "Oxide.Common.dll", "Oxide.Publicize.dll" };
+
+        private static readonly string[] coreExtensions = {
+            "Oxide.CSharp", "Oxide.Ferrite", "Oxide.JavaScript", "Oxide.Lua", "Oxide.MySql", "Oxide.Python", "Oxide.SQLite", "Oxide.Unity"
+        };
+
+        private static readonly string[] gameExtensions = {
+            "Oxide.Blackwake", "Oxide.Blockstorm", "Oxide.FortressCraft", "Oxide.FromTheDepths", "Oxide.GangBeasts", "Oxide.Hurtworld",
+            "Oxide.InterstellarRift", "Oxide.MedievalEngineers", "Oxide.Nomad", "Oxide.PlanetExplorers", "Oxide.ReignOfKings", "Oxide.Rust",
+            "Oxide.Rust.Bootstrap", "Oxide.RustLegacy", "Oxide.SavageLands", "Oxide.SevenDaysToDie", "Oxide.SpaceEngineers", "Oxide.TheForest", "Oxide.Terraria",
+            "Oxide.Unturned"
+        };
+
         /// <summary>
         /// Gets the logger to which this extension manager writes
         /// </summary>
@@ -301,16 +314,6 @@ namespace Oxide.Core.Extensions
             List<string> foundCore = new List<string>();
             List<string> foundGame = new List<string>();
             List<string> foundOther = new List<string>();
-            string[] ignoredExtensions = { "Oxide.Core.dll", "Oxide.References.dll", "Oxide.Common.dll", "Oxide.Publicize.dll" };
-            string[] coreExtensions = {
-                "Oxide.CSharp", "Oxide.Ferrite", "Oxide.JavaScript", "Oxide.Lua", "Oxide.MySql", "Oxide.Python", "Oxide.SQLite", "Oxide.Unity"
-            };
-            string[] gameExtensions = {
-                "Oxide.Blackwake", "Oxide.Blockstorm", "Oxide.FortressCraft", "Oxide.FromTheDepths", "Oxide.GangBeasts", "Oxide.Hurtworld",
-                "Oxide.InterstellarRift", "Oxide.MedievalEngineers", "Oxide.Nomad", "Oxide.PlanetExplorers", "Oxide.ReignOfKings", "Oxide.Rust",
-                "Oxide.RustLegacy", "Oxide.SavageLands", "Oxide.SevenDaysToDie", "Oxide.SpaceEngineers", "Oxide.TheForest", "Oxide.Terraria",
-                "Oxide.Unturned"
-            };
             string[] foundExtensions = Directory.GetFiles(directory, extSearchPattern);
 
             foreach (string extPath in foundExtensions.Where(e => !ignoredExtensions.Contains(Path.GetFileName(e))))
@@ -359,9 +362,26 @@ namespace Oxide.Core.Extensions
                 LoadExtension(Path.Combine(directory, extPath));
             }
 
-            foreach (string extPath in foundOther)
+            foreach (KeyValuePair<string, string> other in FindOtherExtensions(directory, foundOther))
             {
-                LoadExtension(Path.Combine(directory, extPath));
+                LoadExtension(other.Key);
+                Extension extension = extensions.FirstOrDefault(e => e.Filename == other.Key);
+                if (extension == null)
+                {
+                    continue;
+                }
+
+                string warning = other.Value;
+                string location = extension.GetType().Assembly.Location;
+                if (!string.IsNullOrEmpty(location) && !IsSamePath(location, other.Key))
+                {
+                    warning = $"Extension '{Path.GetFileNameWithoutExtension(location)}' was loaded from {location}, not from {other.Key}; delete {location} so {other.Key} loads";
+                }
+
+                if (warning != null)
+                {
+                    Logger.Write(LogType.Warning, warning);
+                }
             }
 
             foreach (Extension ext in extensions.ToArray())
@@ -377,6 +397,110 @@ namespace Oxide.Core.Extensions
                     RemoteLogger.Exception($"Failed OnModLoad extension {ext.Name} v{ext.Version}", ex);
                 }
             }
+        }
+
+        /// <summary>
+        /// Returns if the name belongs to an extension that ships with Oxide
+        /// </summary>
+        /// <param name="name">The extension name without the file extension</param>
+        /// <returns></returns>
+        public static bool IsOxideExtension(string name)
+        {
+            return ignoredExtensions.Contains(name + ".dll") || coreExtensions.Contains(name) || gameExtensions.Contains(name);
+        }
+
+        /// <summary>
+        /// Gets the other extensions to load, with the warning to log for each one that is not in the user extension directory
+        /// </summary>
+        /// <param name="directory"></param>
+        /// <param name="foundOther"></param>
+        /// <returns></returns>
+        private List<KeyValuePair<string, string>> FindOtherExtensions(string directory, List<string> foundOther)
+        {
+            List<KeyValuePair<string, string>> result = new List<KeyValuePair<string, string>>();
+            string userDirectory = Interface.Oxide.UserExtensionDirectory;
+            AppDomain.CurrentDomain.AssemblyResolve += ResolveUserAssembly;
+
+            List<string> userExtensions = new List<string>();
+            foreach (string extPath in Directory.GetFiles(userDirectory, extSearchPattern))
+            {
+                if (IsOxideExtension(Path.GetFileNameWithoutExtension(extPath)))
+                {
+                    Logger.Write(LogType.Warning, $"Ignored '{Path.GetFileName(extPath)}' in {userDirectory}: Oxide's own extensions only load from {directory}");
+                    continue;
+                }
+
+                userExtensions.Add(extPath);
+            }
+
+            List<string> outside = new List<string>(foundOther);
+#if NET
+            string baseDirectory = AppDomain.CurrentDomain.BaseDirectory;
+            if (!IsSamePath(baseDirectory, directory))
+            {
+                foreach (string extPath in Directory.GetFiles(baseDirectory, extSearchPattern))
+                {
+                    string name = Path.GetFileNameWithoutExtension(extPath);
+                    if (!IsOxideExtension(name) && !outside.Any(e => IsNamed(e, name)))
+                    {
+                        outside.Add(extPath);
+                    }
+                }
+            }
+#endif
+
+            foreach (string extPath in outside)
+            {
+                string name = Path.GetFileNameWithoutExtension(extPath);
+                if (!userExtensions.Any(e => IsNamed(e, name)))
+                {
+                    result.Add(new KeyValuePair<string, string>(extPath, $"Extension '{name}' was loaded from {extPath}; move it to {userDirectory}"));
+                }
+            }
+
+            foreach (string extPath in userExtensions)
+            {
+                string name = Path.GetFileNameWithoutExtension(extPath);
+                string other = outside.FirstOrDefault(e => IsNamed(e, name));
+                result.Add(new KeyValuePair<string, string>(extPath, other == null ? null : $"Extension '{name}' was loaded from {userDirectory}; delete the other copy at {other}"));
+            }
+
+            return result;
+        }
+
+        private static bool IsNamed(string path, string name) => Path.GetFileNameWithoutExtension(path) == name;
+
+        private static bool IsSamePath(string a, string b) => string.Equals(Path.GetFullPath(a).TrimEnd('/', '\\'), Path.GetFullPath(b).TrimEnd('/', '\\'), StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Resolves a dependency of an extension from the user extension directory
+        /// </summary>
+        /// <param name="sender"></param>
+        /// <param name="args"></param>
+        /// <returns></returns>
+        private static Assembly ResolveUserAssembly(object sender, ResolveEventArgs args)
+        {
+            string name = new AssemblyName(args.Name).Name;
+            if (IsOxideExtension(name))
+            {
+                return null;
+            }
+
+            string path = Path.Combine(Interface.Oxide.UserExtensionDirectory, name + ".dll");
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            foreach (Assembly loadedAssembly in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                if (loadedAssembly.GetName().Name == name)
+                {
+                    return loadedAssembly;
+                }
+            }
+
+            return Assembly.LoadFrom(path);
         }
 
         /// <summary>
