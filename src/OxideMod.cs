@@ -127,7 +127,8 @@ namespace Oxide.Core
             Plugin.MainThreadId = Environment.CurrentManagedThreadId;
             debugCallback = Interface.DebugCallback;
             RootDirectory = Environment.CurrentDirectory;
-            if (RootDirectory.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)))
+            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            if (!string.IsNullOrEmpty(appData) && RootDirectory.StartsWith(appData))
             {
                 RootDirectory = AppDomain.CurrentDomain.BaseDirectory;
             }
