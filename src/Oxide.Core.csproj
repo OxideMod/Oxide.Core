@@ -20,8 +20,8 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Lib.Harmony" Version="2.3.1.1" />
-    <PackageReference Include="Oxide.Common" Version="2.0.44-develop" />
-    <PackageReference Include="Oxide.References" Version="2.0.*">
+    <PackageReference Include="Oxide.Common" Version="2.0.57-net35" />
+    <PackageReference Include="Oxide.References" Version="2.0.3813">
       <PrivateAssets>contentfiles;analyzers;build</PrivateAssets>
     </PackageReference>
     <None Include="..\resources\icon.png" Pack="true" PackagePath="\" />
