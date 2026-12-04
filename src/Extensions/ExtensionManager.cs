@@ -158,6 +158,12 @@ namespace Oxide.Core.Extensions
                     // Read the assembly from file
                     byte[] data = File.ReadAllBytes(filename);
 
+                    data = FixAssembly(filename, data);
+                    if (data == null)
+                    {
+                        return;
+                    }
+
                     // Load the assembly
 #if NET
                     assembly = System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromStream(new MemoryStream(data));
@@ -500,7 +506,36 @@ namespace Oxide.Core.Extensions
                 }
             }
 
+#if NET
+            byte[] originalData = File.ReadAllBytes(path);
+            byte[] data = FixAssembly(path, originalData);
+            if (data == null)
+            {
+                return null;
+            }
+
+            if (!ReferenceEquals(data, originalData))
+            {
+                return System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromStream(new MemoryStream(data));
+            }
+#endif
+
             return Assembly.LoadFrom(path);
+        }
+
+        private static byte[] FixAssembly(string fileName, byte[] data)
+        {
+            string[] references = { Interface.Oxide.UserExtensionDirectory };
+            foreach (Extension extension in Interface.Oxide.GetAllExtensions())
+            {
+                data = extension.FixAssembly(fileName, data, references);
+                if (data == null)
+                {
+                    return null;
+                }
+            }
+
+            return data;
         }
 
         /// <summary>

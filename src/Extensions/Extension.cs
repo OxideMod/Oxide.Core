@@ -112,6 +112,31 @@ namespace Oxide.Core.Extensions
         }
 
         /// <summary>
+        /// Gets the source of a plugin after this extension has applied any fixes to it
+        /// </summary>
+        /// <param name="fileName"></param>
+        /// <param name="data"></param>
+        /// <param name="symbols"></param>
+        /// <param name="references"></param>
+        /// <returns></returns>
+        internal virtual byte[] FixSource(string fileName, byte[] data, IEnumerable<string> symbols, IEnumerable<string> references)
+        {
+            return data;
+        }
+
+        /// <summary>
+        /// Gets the bytes of an extension assembly after this extension has applied any fixes to it, or null if the assembly is not loaded
+        /// </summary>
+        /// <param name="fileName"></param>
+        /// <param name="data"></param>
+        /// <param name="references"></param>
+        /// <returns></returns>
+        internal virtual byte[] FixAssembly(string fileName, byte[] data, IEnumerable<string> references)
+        {
+            return data;
+        }
+
+        /// <summary>
         /// Called after all other extensions have been loaded
         /// </summary>
         public virtual void OnModLoad()
