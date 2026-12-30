@@ -481,7 +481,7 @@ namespace Oxide.Core.Libraries
 
         private void InsertTimer(TimerInstance timer, bool in_past = false)
         {
-            int index = in_past ? currentSlot : (int)(timer.ExpiresAt / TickDuration) & LastTimeSlot;
+            int index = in_past ? currentSlot : (int)((double)timer.ExpiresAt / TickDuration) & LastTimeSlot;
             timeSlots[index].InsertTimer(timer);
         }
 
